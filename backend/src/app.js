@@ -7,6 +7,7 @@ import cors from "cors";
 import compression from "compression";
 import morgan from "morgan";
 import rateLimit from "express-rate-limit";
+import mongoose from "mongoose";
 
 import contactRoutes from "./routes/contactRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
@@ -48,6 +49,16 @@ const limiter = rateLimit({
   },
 });
 app.use(limiter);
+
+// Health Check Routes
+app.get("/", (req, res) => {
+  res.status(200).json({ success: true, message: "Neon Portfolio API is running 🚀" });
+});
+
+app.get("/api/health", (req, res) => {
+  const dbStatus = mongoose.connection.readyState === 1 ? "connected" : "disconnected";
+  res.status(200).json({ success: true, status: "ok", database: dbStatus });
+});
 
 // Routes
 app.use("/api/contact", contactRoutes);
