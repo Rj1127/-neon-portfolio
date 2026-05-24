@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -91,6 +92,19 @@
   50% { transform: translateY(28px); }
 }
 .animate-bounce-slow { animation: bounce-slow 2s ease-in-out infinite; }
+
+/* ── Hero CTA Buttons ── */
+a[href="#projects"]:hover {
+  background: rgba(0, 230, 255, 0.18) !important;
+  border-color: rgba(0, 230, 255, 0.55) !important;
+  box-shadow: 0 0 24px rgba(0, 230, 255, 0.15) !important;
+  transform: translateY(-1px);
+}
+a[href="#contact"]:hover {
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  transform: translateY(-1px);
+}
 
 /* ── MorphingText: final text fade-in ── */
 @keyframes morphTextFadeIn {

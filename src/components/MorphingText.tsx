@@ -1,287 +1,388 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 
-/* ─────────────────────────────────────────────────────────────
-   MorphingText – CONTINUOUS LOOP (5 seconds)
-   raining water dots → morph to complete text → read pause → loop
-   ────────────────────────────────────────────────────────────── */
+/* ─────────────────────────────────────────────────────────────────────────────
+   PREMIUM MORPHING TEXT — Cinematic, readable, production-ready
+   Inspired by: Vercel · Linear · OpenAI · Apple keynote reveals
+   ─────────────────────────────────────────────────────────────────────────── */
 
-interface Particle {
-  x: number;
-  y: number;
-  tx: number; // Target text position X
-  ty: number; // Target text position Y
-  ox: number; // Origin position (locked when morph starts)
-  oy: number; 
-  rx: number; // Rain x coordinate
-  ry: number; // Rain y coordinate (base)
-  vy: number; // Rain velocity
-  length: number; // Rain drop stretch length
-  size: number;
-  alpha: number;
-  colorT: number; // 0 = cyan, 1 = white
-}
+/* ── Easing curves ── */
+const EASE_IN_OUT_EXPO = [0.87, 0, 0.13, 1] as const;
+const EASE_OUT_EXPO    = [0.16, 1, 0.3, 1]  as const;
 
-function lerp(a: number, b: number, t: number) { return a + (b - a) * t; }
-function easeInOutCubic(t: number) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
+/* ── Cycling role lines that morph below the headline ── */
+const ROLES = [
+  'a Full Stack Developer and AI Engineer',
+  'a React · Node.js · Python specialist',
+  'building intelligent, scalable digital experiences.',
+];
 
-const CYAN  = { r: 0,   g: 255, b: 255 };   // pure bright cyan
-const WHITE = { r: 255, g: 255, b: 255 };   // pure white
-
-function toCSS(r: number, g: number, b: number, a = 1) {
-  return `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a.toFixed(3)})`;
-}
-
-function buildTextPoints(W: number, H: number, count: number) {
-  const off = document.createElement('canvas');
-  off.width = W; off.height = H;
-  const ctx = off.getContext('2d')!;
-
-  const fs1 = Math.round(W * 0.055);
-  const fs2 = Math.round(W * 0.038);
-  
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff';
-
-  ctx.font = `700 ${fs1}px 'Inter', sans-serif`;
-  ctx.fillText('Hi, I’m Sumit Kumar —', W/2, H/2 - fs1 * 1.5);
-  
-  ctx.font = `500 ${fs2}px 'Inter', sans-serif`;
-  ctx.fillText('a Full Stack Developer and AI Engineer', W/2, H/2);
-  ctx.fillText('building intelligent, scalable digital experiences.', W/2, H/2 + fs2 * 1.5);
-
-  const img = ctx.getImageData(0, 0, W, H);
-  const raw: { x: number; y: number }[] = [];
-  const step = 3;
-  for (let y = 0; y < H; y += step) {
-    for (let x = 0; x < W; x += step) {
-      if (img.data[(y * W + x) * 4 + 3] > 128) {
-        raw.push({ x, y });
-      }
-    }
-  }
-
-  // Shuffle
-  for (let i = raw.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [raw[i], raw[j]] = [raw[j], raw[i]];
-  }
-
-  // Ensure enough points
-  while (raw.length < count) {
-    const p = raw[Math.floor(Math.random() * raw.length)];
-    raw.push({ x: p.x + (Math.random() - .5) * step, y: p.y + (Math.random() - .5) * step });
-  }
-
-  return raw.slice(0, count);
-}
-
-const PARTICLE_COUNT = 5500; // Increased for denser, more visible text
-const CYCLE_DURATION = 6.0; // 6 seconds total
-
-// Timings mapping relative to 6 seconds
-const T = {
-  morphEnd: 2.0,       // Morph safely finishes at 2.0s
-  dissolveStart: 4.5,  // Hold readable text until 4.5s
-  cycle: CYCLE_DURATION
+/* ── Per-character animation: stagger fade-up ── */
+const charVariants = {
+  hidden: { opacity: 0, y: 18, filter: 'blur(4px)' },
+  visible: (i: number) => ({
+    opacity: 1,
+    y: 0,
+    filter: 'blur(0px)',
+    transition: {
+      delay: i * 0.028,
+      duration: 0.55,
+      ease: EASE_OUT_EXPO,
+    },
+  }),
+  exit: { opacity: 0, y: -12, filter: 'blur(3px)', transition: { duration: 0.3 } },
 };
 
-export const MorphingText = () => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const rafRef = useRef<number>(0);
-  const startRef = useRef<number>(0);
-  const cycleCountRef = useRef(0);
-  const particles = useRef<Particle[]>([]);
-  const textPts = useRef<{ x: number; y: number }[]>([]);
-  const phaseRef = useRef<'morph' | 'pause' | 'dissolve'>('morph');
-  
-  const [textVisible, setTextVisible] = useState(false);
+/* ── Headline word animation ── */
+const wordVariants = {
+  hidden: { opacity: 0, y: 24, filter: 'blur(5px)' },
+  visible: (i: number) => ({
+    opacity: 1,
+    y: 0,
+    filter: 'blur(0px)',
+    transition: {
+      delay: 0.15 + i * 0.07,
+      duration: 0.7,
+      ease: EASE_IN_OUT_EXPO,
+    },
+  }),
+};
 
+/* ── Sub-line animation ── */
+const lineVariants = {
+  hidden: { opacity: 0, y: 16 },
+  visible: (i: number) => ({
+    opacity: 1,
+    y: 0,
+    transition: {
+      delay: 0.9 + i * 0.12,
+      duration: 0.65,
+      ease: EASE_OUT_EXPO,
+    },
+  }),
+};
+
+/* ── Morphing role variants ── */
+const roleContainerVariants = {
+  enter: {
+    opacity: 0,
+    y: 12,
+    filter: 'blur(4px)',
+  },
+  center: {
+    opacity: 1,
+    y: 0,
+    filter: 'blur(0px)',
+    transition: { duration: 0.7, ease: EASE_IN_OUT_EXPO },
+  },
+  exit: {
+    opacity: 0,
+    y: -10,
+    filter: 'blur(3px)',
+    transition: { duration: 0.45, ease: EASE_IN_OUT_EXPO },
+  },
+};
+
+/* ─── Animated cursor blinking ─── */
+const CursorBlink = () => (
+  <motion.span
+    aria-hidden="true"
+    style={{
+      display: 'inline-block',
+      width: '2px',
+      height: '1em',
+      background: 'rgba(0,230,255,0.85)',
+      marginLeft: '3px',
+      verticalAlign: 'middle',
+      borderRadius: '1px',
+      boxShadow: '0 0 6px rgba(0,230,255,0.5)',
+    }}
+    animate={{ opacity: [1, 0, 1] }}
+    transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+  />
+);
+
+/* ─── Animated accent line under headline ─── */
+const AccentLine = ({ delay = 1.2 }: { delay?: number }) => (
+  <motion.div
+    aria-hidden="true"
+    style={{
+      height: '1.5px',
+      borderRadius: '999px',
+      background: 'linear-gradient(90deg, transparent 0%, rgba(0,230,255,0.7) 40%, rgba(0,230,255,0.9) 60%, transparent 100%)',
+      marginTop: '10px',
+      transformOrigin: 'left center',
+      boxShadow: '0 0 8px rgba(0,230,255,0.25)',
+    }}
+    initial={{ scaleX: 0, opacity: 0 }}
+    animate={{ scaleX: 1, opacity: 1 }}
+    transition={{ delay, duration: 0.9, ease: EASE_OUT_EXPO }}
+  />
+);
+
+/* ─── Main Component ─── */
+const MorphingText: React.FC = () => {
+  const [roleIndex, setRoleIndex] = useState(0);
+  const [headlineReady, setHeadlineReady] = useState(false);
+  const prefersReduced = useReducedMotion();
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  /* Start role cycling after headline settles */
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d')!;
-    const W = canvas.width;
-    const H = canvas.height;
+    const initialDelay = setTimeout(() => {
+      setHeadlineReady(true);
+      timerRef.current = setInterval(() => {
+        setRoleIndex(prev => (prev + 1) % ROLES.length);
+      }, 3500);
+    }, 1600);
 
-    // High resolution canvas to get detailed points
-    textPts.current = buildTextPoints(W, H, PARTICLE_COUNT);
-
-    function initCycle() {
-      setTextVisible(false);
-      const newParticles: Particle[] = [];
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        // Random scattered positions instead of rain
-        const spreadX = (Math.random() - 0.5) * W * 1.5;
-        const spreadY = (Math.random() - 0.5) * H * 1.5;
-        const rx = W / 2 + spreadX;
-        const ry = H / 2 + spreadY; 
-        
-        newParticles.push({
-          x: rx, y: ry,
-          ox: rx, oy: ry,
-          rx: rx, ry: ry,
-          tx: textPts.current[i].x,
-          ty: textPts.current[i].y,
-          vy: Math.random() * H * 0.15 + H * 0.05, // random disperse velocity for later
-          length: 0,
-          size: Math.random() * 1.8 + 0.8,  // larger dots → more visible
-          alpha: 0,
-          colorT: Math.random() // Cyan mixed with white
-        });
-      }
-      particles.current = newParticles;
-      phaseRef.current = 'morph';
-      startRef.current = 0; // Trigger reset
-    }
-
-    initCycle();
-
-    function draw(ts: number) {
-      if (!startRef.current) startRef.current = ts;
-      let elapsed = (ts - startRef.current) / 1000;
-
-      // Ensure stable loop boundary
-      if (elapsed >= T.cycle) {
-        cycleCountRef.current++;
-        initCycle();
-        startRef.current = ts;
-        elapsed = 0;
-      }
-
-      ctx.clearRect(0, 0, W, H);
-      const ps = particles.current;
-
-      /* === 1. MORPH TO TEXT (SCATTERED TO TEXT) === */
-      if (elapsed < T.morphEnd) {
-        if (phaseRef.current !== 'morph') phaseRef.current = 'morph';
-
-        const rawTime = elapsed / T.morphEnd;
-        const t = easeInOutCubic(Math.min(rawTime, 1));
-        
-        // Quick fade in during first 0.3s of the morph – full opacity quickly
-        const fadeAlpha = Math.min(elapsed / 0.3, 1) * 1.0; 
-
-        ps.forEach(p => {
-          p.x = lerp(p.ox, p.tx, t);
-          p.y = lerp(p.oy, p.ty, t);
-          p.alpha = Math.min(lerp(fadeAlpha, 1.0, t), 1.0);
-          p.colorT = lerp(0, 1, t); // Morph to white gradually
-        });
-      }
-
-      /* === 2. PAUSE / HOLD TEXT === */
-      else if (elapsed < T.dissolveStart) {
-        if (phaseRef.current === 'morph') {
-          phaseRef.current = 'pause';
-        }
-        
-        ps.forEach(p => {
-          p.x = p.tx;
-          p.y = p.ty;
-          p.alpha = 1;
-          p.colorT = 1;
-        });
-      }
-
-      /* === 3. DISSOLVE / DISPERSE === */
-      else {
-        if (phaseRef.current === 'pause') {
-          phaseRef.current = 'dissolve';
-          // Save current text position as the origin for dispersing
-          ps.forEach(p => { p.ox = p.x; p.oy = p.y; });
-        }
-        
-        const rawTime = (elapsed - T.dissolveStart) / (T.cycle - T.dissolveStart);
-        const fade = 1 - Math.min(rawTime, 1);
-        
-        ps.forEach(p => {
-          p.alpha = fade;
-          // Apply a gentle downward fall and subtle scatter simulating dispersion
-          p.y += p.vy * 0.05 * (1 - fade); 
-          p.x += (p.ox > W / 2 ? 1 : -1) * p.vy * 0.02 * (1 - fade); 
-        });
-      }
-
-      // Render Particles
-      ps.forEach(p => {
-        if (p.alpha <= 0) return;
-        
-        ctx.fillStyle = toCSS(
-          lerp(CYAN.r, WHITE.r, p.colorT),
-          lerp(CYAN.g, WHITE.g, p.colorT),
-          lerp(CYAN.b, WHITE.b, p.colorT),
-          p.alpha
-        );
-        
-        ctx.beginPath();
-        // Since we removed 'rain', everything is drawn as a perfect dot
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      rafRef.current = requestAnimationFrame(draw);
-    }
-
-    rafRef.current = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafRef.current);
+    return () => {
+      clearTimeout(initialDelay);
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
   }, []);
 
-  return (
-    <div
-      style={{
-        position: 'relative',
-        width: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        /* Dark backdrop so particles pop against the video */
-        background: 'radial-gradient(ellipse 90% 80% at 50% 50%, rgba(0,0,0,0.55) 0%, transparent 100%)',
-        borderRadius: '16px',
-        padding: '8px 0',
-      }}
-    >
-      <canvas
-        ref={canvasRef}
-        width={1200}
-        height={400}
-        style={{
-          width: '100%',
-          maxWidth: '1200px',
-          height: 'auto',
-          display: 'block',
-          pointerEvents: 'none',
-          filter:
-            'drop-shadow(0 0 6px rgba(255,255,255,0.95))' +
-            ' drop-shadow(0 0 14px rgba(0,255,255,0.85))' +
-            ' drop-shadow(0 0 28px rgba(0,255,255,0.55))' +
-            ' drop-shadow(0 0 50px rgba(0,200,255,0.30))',
-        }}
-      />
+  /* Split headline into words for staggered reveal */
+  const headlineWords = "Hi, I'm Sumit Kumar".split(' ');
 
-      {/* HTML overlay matched to exactly replace the canvas dots during the pause phase */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: textVisible ? 1 : 0,
-          transition: 'opacity 0.2s ease',
-          pointerEvents: 'none',
-          color: '#ffffff',
-          textAlign: 'center',
-        }}
-      >
-        {/* Text has been removed as requested, leaving only the morphing animation */}
+  /* Reduced motion fallback — still show text, skip animation */
+  if (prefersReduced) {
+    return (
+      <div style={containerStyle}>
+        <h1 style={headlineStyle}>Hi, I'm Sumit Kumar</h1>
+        <AccentLine delay={0} />
+        <p style={roleStaticStyle}>{ROLES[roleIndex]}</p>
+        <p style={taglineStyle}>building intelligent, scalable digital experiences.</p>
       </div>
+    );
+  }
+
+  return (
+    <div style={containerStyle} role="banner" aria-label="Hero introduction">
+      {/* ── HEADLINE: word-by-word staggered reveal ── */}
+      <h1 style={headlineStyle} aria-label="Hi, I'm Sumit Kumar">
+        {headlineWords.map((word, wi) => (
+          <motion.span
+            key={wi}
+            custom={wi}
+            variants={wordVariants}
+            initial="hidden"
+            animate="visible"
+            style={{ display: 'inline-block', marginRight: '0.28em', whiteSpace: 'nowrap' }}
+          >
+            {wi === headlineWords.length - 1 ? (
+              /* Last word gets the accent color */
+              <span style={{ color: 'rgba(0,230,255,1)', textShadow: '0 0 18px rgba(0,230,255,0.35)' }}>
+                {word}
+              </span>
+            ) : word}
+          </motion.span>
+        ))}
+        <CursorBlink />
+      </h1>
+
+      {/* ── ACCENT LINE ── */}
+      <AccentLine delay={1.0} />
+
+      {/* ── MORPHING ROLE LINE ── */}
+      <div
+        style={{ position: 'relative', height: 'clamp(28px, 4vw, 40px)', marginTop: '20px', overflow: 'visible' }}
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <AnimatePresence mode="wait">
+          <motion.p
+            key={roleIndex}
+            variants={roleContainerVariants}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            style={roleStyle}
+          >
+            {ROLES[roleIndex]}
+          </motion.p>
+        </AnimatePresence>
+      </div>
+
+      {/* ── TAGLINE: fade-up after role appears ── */}
+      <motion.p
+        custom={0}
+        variants={lineVariants}
+        initial="hidden"
+        animate="visible"
+        style={taglineStyle}
+      >
+        building intelligent, scalable digital experiences.
+      </motion.p>
+
+      {/* ── BADGES / PILLS ── */}
+      <motion.div
+        style={pillRowStyle}
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 1.5, duration: 0.7, ease: EASE_OUT_EXPO }}
+      >
+        {['React', 'Node.js', 'Python', 'AI/ML', 'MongoDB'].map((tag) => (
+          <span key={tag} style={pillStyle}>{tag}</span>
+        ))}
+      </motion.div>
+
+      {/* ── CTA BUTTONS ── */}
+      <motion.div
+        style={ctaRowStyle}
+        initial={{ opacity: 0, y: 18 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 1.8, duration: 0.7, ease: EASE_OUT_EXPO }}
+      >
+        <a href="#projects" style={btnPrimaryStyle} aria-label="View my projects">
+          View Projects
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{ marginLeft: 6 }}>
+            <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </a>
+        <a href="#contact" style={btnSecondaryStyle} aria-label="Contact me">
+          Contact Me
+        </a>
+      </motion.div>
     </div>
   );
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   STYLES — inline for zero-dependency portability
+   ─────────────────────────────────────────────────────────────────────────── */
+
+const containerStyle: React.CSSProperties = {
+  width: '100%',
+  maxWidth: '900px',
+  margin: '0 auto',
+  textAlign: 'center',
+  padding: '0 clamp(16px, 5vw, 48px)',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: '0px',
+  willChange: 'transform',
+};
+
+const headlineStyle: React.CSSProperties = {
+  fontSize: 'clamp(2rem, 5.5vw, 4rem)',
+  fontWeight: 800,
+  lineHeight: 1.1,
+  letterSpacing: '-0.02em',
+  color: '#ffffff',
+  margin: '0 0 4px 0',
+  fontFamily: "'Inter', 'Space Grotesk', system-ui, sans-serif",
+  /* Controlled white glow — NOT overexposed */
+  textShadow: '0 2px 20px rgba(255,255,255,0.12)',
+  WebkitFontSmoothing: 'antialiased',
+  MozOsxFontSmoothing: 'grayscale',
+};
+
+const roleStyle: React.CSSProperties = {
+  fontSize: 'clamp(1rem, 2.2vw, 1.35rem)',
+  fontWeight: 500,
+  color: 'rgba(200,230,240,0.92)',
+  letterSpacing: '0.01em',
+  lineHeight: 1.4,
+  margin: 0,
+  fontFamily: "'Inter', 'Space Grotesk', system-ui, sans-serif",
+  WebkitFontSmoothing: 'antialiased',
+  position: 'absolute',
+  width: '100%',
+  textAlign: 'center',
+  whiteSpace: 'nowrap',
+};
+
+const roleStaticStyle: React.CSSProperties = {
+  ...roleStyle,
+  position: 'relative',
+};
+
+const taglineStyle: React.CSSProperties = {
+  fontSize: 'clamp(0.85rem, 1.7vw, 1.05rem)',
+  fontWeight: 400,
+  color: 'rgba(160, 200, 215, 0.75)',
+  letterSpacing: '0.02em',
+  lineHeight: 1.6,
+  margin: '18px 0 0 0',
+  fontFamily: "'Inter', system-ui, sans-serif",
+  WebkitFontSmoothing: 'antialiased',
+};
+
+const pillRowStyle: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'center',
+  gap: '8px',
+  marginTop: '28px',
+};
+
+const pillStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '4px 14px',
+  borderRadius: '999px',
+  border: '1px solid rgba(0,230,255,0.22)',
+  background: 'rgba(0,230,255,0.05)',
+  color: 'rgba(0,230,255,0.85)',
+  fontSize: 'clamp(0.7rem, 1.3vw, 0.8rem)',
+  fontWeight: 500,
+  letterSpacing: '0.04em',
+  fontFamily: "'Inter', system-ui, sans-serif",
+  backdropFilter: 'blur(4px)',
+  WebkitBackdropFilter: 'blur(4px)',
+  /* Subtle glow — not overexposed */
+  boxShadow: '0 0 12px rgba(0,230,255,0.06), inset 0 0 8px rgba(0,230,255,0.03)',
+};
+
+const ctaRowStyle: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'center',
+  gap: '14px',
+  marginTop: '32px',
+};
+
+const btnPrimaryStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '12px 28px',
+  borderRadius: '10px',
+  background: 'rgba(0,230,255,0.12)',
+  border: '1px solid rgba(0,230,255,0.35)',
+  color: 'rgba(0,230,255,0.95)',
+  fontSize: 'clamp(0.82rem, 1.4vw, 0.92rem)',
+  fontWeight: 600,
+  letterSpacing: '0.03em',
+  textDecoration: 'none',
+  fontFamily: "'Inter', system-ui, sans-serif",
+  cursor: 'pointer',
+  backdropFilter: 'blur(8px)',
+  WebkitBackdropFilter: 'blur(8px)',
+  transition: 'all 0.25s ease',
+  boxShadow: '0 0 20px rgba(0,230,255,0.08)',
+  WebkitFontSmoothing: 'antialiased',
+};
+
+const btnSecondaryStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '12px 28px',
+  borderRadius: '10px',
+  background: 'rgba(255,255,255,0.05)',
+  border: '1px solid rgba(255,255,255,0.14)',
+  color: 'rgba(255,255,255,0.8)',
+  fontSize: 'clamp(0.82rem, 1.4vw, 0.92rem)',
+  fontWeight: 500,
+  letterSpacing: '0.03em',
+  textDecoration: 'none',
+  fontFamily: "'Inter', system-ui, sans-serif",
+  cursor: 'pointer',
+  backdropFilter: 'blur(8px)',
+  WebkitBackdropFilter: 'blur(8px)',
+  transition: 'all 0.25s ease',
+  WebkitFontSmoothing: 'antialiased',
 };
 
 export default MorphingText;
