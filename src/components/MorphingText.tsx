@@ -26,8 +26,8 @@ function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-const CYAN = { r: 0, g: 240, b: 255 };
-const WHITE = { r: 255, g: 255, b: 255 };
+const CYAN  = { r: 0,   g: 255, b: 255 };   // pure bright cyan
+const WHITE = { r: 255, g: 255, b: 255 };   // pure white
 
 function toCSS(r: number, g: number, b: number, a = 1) {
   return `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a.toFixed(3)})`;
@@ -78,7 +78,7 @@ function buildTextPoints(W: number, H: number, count: number) {
   return raw.slice(0, count);
 }
 
-const PARTICLE_COUNT = 4500; // Increased for long text density
+const PARTICLE_COUNT = 5500; // Increased for denser, more visible text
 const CYCLE_DURATION = 6.0; // 6 seconds total
 
 // Timings mapping relative to 6 seconds
@@ -127,7 +127,7 @@ export const MorphingText = () => {
           ty: textPts.current[i].y,
           vy: Math.random() * H * 0.15 + H * 0.05, // random disperse velocity for later
           length: 0,
-          size: Math.random() * 1.5 + 0.5,
+          size: Math.random() * 1.8 + 0.8,  // larger dots → more visible
           alpha: 0,
           colorT: Math.random() // Cyan mixed with white
         });
@@ -161,13 +161,13 @@ export const MorphingText = () => {
         const rawTime = elapsed / T.morphEnd;
         const t = easeInOutCubic(Math.min(rawTime, 1));
         
-        // Quick fade in during first 0.5s of the morph
-        const fadeAlpha = Math.min(elapsed / 0.5, 1) * 0.8; 
+        // Quick fade in during first 0.3s of the morph – full opacity quickly
+        const fadeAlpha = Math.min(elapsed / 0.3, 1) * 1.0; 
 
         ps.forEach(p => {
           p.x = lerp(p.ox, p.tx, t);
           p.y = lerp(p.oy, p.ty, t);
-          p.alpha = lerp(fadeAlpha, 1.0, t);
+          p.alpha = Math.min(lerp(fadeAlpha, 1.0, t), 1.0);
           p.colorT = lerp(0, 1, t); // Morph to white gradually
         });
       }
@@ -238,6 +238,10 @@ export const MorphingText = () => {
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
+        /* Dark backdrop so particles pop against the video */
+        background: 'radial-gradient(ellipse 90% 80% at 50% 50%, rgba(0,0,0,0.55) 0%, transparent 100%)',
+        borderRadius: '16px',
+        padding: '8px 0',
       }}
     >
       <canvas
@@ -250,7 +254,11 @@ export const MorphingText = () => {
           height: 'auto',
           display: 'block',
           pointerEvents: 'none',
-          filter: 'drop-shadow(0 0 10px rgba(0, 240, 255, 0.4))',
+          filter:
+            'drop-shadow(0 0 6px rgba(255,255,255,0.95))' +
+            ' drop-shadow(0 0 14px rgba(0,255,255,0.85))' +
+            ' drop-shadow(0 0 28px rgba(0,255,255,0.55))' +
+            ' drop-shadow(0 0 50px rgba(0,200,255,0.30))',
         }}
       />
 
